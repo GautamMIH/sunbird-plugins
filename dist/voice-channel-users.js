@@ -1,5 +1,5 @@
 // @description Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)
-// @version 1.5.1
+// @version 1.5.2
 // @author GautamMIH
 // @permissions gateway
 (() => {
@@ -65,8 +65,12 @@
   var flushQueued = false;
   var tooltips = [];
   var dirtyGuilds = /* @__PURE__ */ new Set();
+  var drawnGuilds = /* @__PURE__ */ new Set();
   function redrawTooltips() {
-    for (const tooltip of tooltips) tooltip?.update?.();
+    for (const tooltip of tooltips) {
+      tooltip?.update?.();
+      for (const guild of drawnGuilds) tooltip?.update?.(guild);
+    }
   }
   function redraw(channel, guild) {
     if (!channel) return;
@@ -292,6 +296,7 @@
     return [...byChannel].map(([channel, users]) => ({ channel, users: users.sort() })).sort((a, b) => (channels.get(a.channel)?.position ?? 0) - (channels.get(b.channel)?.position ?? 0) || a.channel.localeCompare(b.channel));
   }
   function renderTooltipRow(guild, index) {
+    drawnGuilds.add(guild);
     const rows = Math.max(0, Math.round(settings.tooltipRows) || 0);
     if (index >= rows) return null;
     const active = activeChannels(guild);

@@ -94,10 +94,16 @@ let flushQueued = false;
 
 const tooltips: (Phoenix.Remover | null)[] = [];
 const dirtyGuilds = new Set<string>();
+/** Servers whose tooltip was drawn, since Phoenix keeps each one until it is asked again. */
+const drawnGuilds = new Set<string>();
 
-/** Asks for every server tooltip to be drawn again. */
+/** Asks for every server tooltip to be drawn again, after a setting changed. */
 function redrawTooltips(): void {
-  for (const tooltip of tooltips) tooltip?.update?.();
+  for (const tooltip of tooltips) {
+    tooltip?.update?.();
+    // Each server's tooltip is kept until its own update, so ask every one drawn so far.
+    for (const guild of drawnGuilds) tooltip?.update?.(guild);
+  }
 }
 
 /** Asks for the server tooltip showing `channel` to be drawn again, batched per tick. */
@@ -370,6 +376,7 @@ function activeChannels(guild: string): { channel: string; users: string[] }[] {
 }
 
 function renderTooltipRow(guild: string, index: number): Phoenix.Rendered[] | null {
+  drawnGuilds.add(guild);
   const rows = Math.max(0, Math.round(settings.tooltipRows) || 0);
   if (index >= rows) return null;
   const active = activeChannels(guild);
