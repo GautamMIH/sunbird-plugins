@@ -10,6 +10,6 @@
     "name": "voice-channel-users",
     "description": "Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)",
     "url": "dist/voice-channel-users.js",
-    "sha256": "7409750291eb1bb97dd4d99bee823430142171ec3fa29c57e0e8a29eb20b114d"
+    "sha256": "6915949f7f07920200d144a1c9a33754a697f5d9c8be96b02928be1aa59d2380"
   }
 ]

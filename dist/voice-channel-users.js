@@ -1,5 +1,5 @@
 // @description Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)
-// @version 1.4.0
+// @version 1.5.0
 // @author GautamMIH
 // @permissions gateway
 (() => {
@@ -105,6 +105,7 @@
     if (call) calls.set(user, call);
     else calls.delete(user);
     if (before?.channel !== call?.channel || before?.guild !== call?.guild) {
+      scheduleSave();
       redraw(before?.channel, before?.guild);
       redraw(call?.channel, call?.guild);
       if (call) {
@@ -337,7 +338,11 @@
       chans.set(call.channel, users);
       byGuild.set(guild, chans);
     }
-    const lines = [`${calls.size} people in voice across ${byGuild.size} servers`, ""];
+    const lines = [
+      `${calls.size} people in voice across ${byGuild.size} servers`,
+      restored ? `(${restored} of them loaded from the last save when the plugin started)` : "",
+      ""
+    ].filter((line, i) => i !== 1 || line);
     for (const [guild, chans] of byGuild) {
       lines.push(`Server ${guild}`);
       for (const [channel, users] of chans) {
@@ -354,6 +359,57 @@
     if (picked === 0) phoenix.ui.copy(text);
   }
   var guildOrNull = (guild) => guild === "DMs and group calls" ? null : guild;
+  var SNAPSHOT_KEY = "snapshot";
+  var SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1e3;
+  function save() {
+    try {
+      const inCall = new Set(calls.keys());
+      const usedChannels = new Set([...calls.values()].map((c) => c.channel));
+      const snapshot = {
+        at: Date.now(),
+        calls: [...calls],
+        // Only what the tooltip needs: names and pictures of people in voice, and their channels.
+        people: [...people].filter(([key]) => inCall.has(key.includes(":") ? key.split(":")[1] : key)),
+        channels: [...channels].filter(([id]) => usedChannels.has(id))
+      };
+      phoenix.storage.set(SNAPSHOT_KEY, snapshot);
+    } catch (err) {
+      phoenix.log.debug(`voice-channel-users: couldn't save: ${err}`);
+    }
+  }
+  var saveQueued = false;
+  function scheduleSave() {
+    if (saveQueued || !phoenix.storage) return;
+    saveQueued = true;
+    void Promise.resolve(phoenix.sleep?.(3e3)).catch(() => {
+    }).then(() => {
+      saveQueued = false;
+      save();
+    });
+  }
+  function restore() {
+    if (!phoenix.storage) return 0;
+    try {
+      const snapshot = phoenix.storage.get(SNAPSHOT_KEY);
+      if (!snapshot || typeof snapshot.at !== "number") return 0;
+      if (Date.now() - snapshot.at > SNAPSHOT_MAX_AGE_MS) return 0;
+      for (const [key, person] of snapshot.people ?? []) if (!people.has(key)) people.set(key, person);
+      for (const [id, channel] of snapshot.channels ?? []) if (!channels.has(id)) channels.set(id, channel);
+      let count = 0;
+      for (const [user, call] of snapshot.calls ?? []) {
+        if (calls.has(user)) continue;
+        calls.set(user, call);
+        count++;
+      }
+      if (count) redrawTooltips();
+      return count;
+    } catch (err) {
+      phoenix.log.debug(`voice-channel-users: couldn't load the last save: ${err}`);
+      return 0;
+    }
+  }
+  var restored = restore();
+  if (restored) phoenix.log.info(`voice-channel-users: brought back ${restored} people in voice from the last save`);
   listen("ready", (p) => {
     me = str(obj(p.user)?.id) ?? me;
     if (Array.isArray(p.guilds)) read(p.guilds, null);
@@ -363,6 +419,7 @@
   }).catch(() => {
   });
   phoenix.onUnload(() => {
+    save();
     for (const tooltip of tooltips) tooltip?.();
     tooltips.length = 0;
   });

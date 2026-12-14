@@ -4,7 +4,9 @@
 //
 // Who is where comes from the voice events Phoenix receives, like the bundled voice-indicator
 // plugin; names and pictures come from those events and, failing that, from Phoenix's local
-// cache.
+// cache. Neither Phoenix nor Discord can be asked who is in voice right now, so what the plugin
+// knows is saved as it changes and loaded back when the plugin is turned off and on or updated,
+// as long as the save is recent; a restart of Discord fills it in fresh either way.
 
 const settings = phoenix.settings.define({
   style: {
@@ -140,6 +142,7 @@ function track(user: string, call: Call | null): void {
   if (call) calls.set(user, call);
   else calls.delete(user);
   if (before?.channel !== call?.channel || before?.guild !== call?.guild) {
+    scheduleSave();
     redraw(before?.channel, before?.guild);
     redraw(call?.channel, call?.guild);
     if (call) {
@@ -416,7 +419,11 @@ async function showKnown(): Promise<void> {
     chans.set(call.channel, users);
     byGuild.set(guild, chans);
   }
-  const lines = [`${calls.size} people in voice across ${byGuild.size} servers`, ""];
+  const lines = [
+    `${calls.size} people in voice across ${byGuild.size} servers`,
+    restored ? `(${restored} of them loaded from the last save when the plugin started)` : "",
+    "",
+  ].filter((line, i) => i !== 1 || line);
   for (const [guild, chans] of byGuild) {
     lines.push(`Server ${guild}`);
     for (const [channel, users] of chans) {
@@ -434,6 +441,76 @@ async function showKnown(): Promise<void> {
 }
 const guildOrNull = (guild: string) => (guild === "DMs and group calls" ? null : guild);
 
+// ---- Surviving a reload --------------------------------------------------------------------------
+
+const SNAPSHOT_KEY = "snapshot";
+/** How old a save may be and still be loaded: long enough for an update or an off-and-on,
+ *  short enough that people who left meanwhile don't linger. */
+const SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
+
+interface Snapshot {
+  at: number;
+  calls: [string, Call][];
+  people: [string, Person][];
+  channels: [string, { name: string; position: number }][];
+}
+
+function save(): void {
+  try {
+    const inCall = new Set(calls.keys());
+    const usedChannels = new Set([...calls.values()].map((c) => c.channel));
+    const snapshot: Snapshot = {
+      at: Date.now(),
+      calls: [...calls],
+      // Only what the tooltip needs: names and pictures of people in voice, and their channels.
+      people: [...people].filter(([key]) => inCall.has(key.includes(":") ? key.split(":")[1] : key)),
+      channels: [...channels].filter(([id]) => usedChannels.has(id)),
+    };
+    phoenix.storage.set(SNAPSHOT_KEY, snapshot);
+  } catch (err) {
+    phoenix.log.debug(`voice-channel-users: couldn't save: ${err}`);
+  }
+}
+
+let saveQueued = false;
+/** Saves a few seconds after a change, once for a burst of changes. */
+function scheduleSave(): void {
+  if (saveQueued || !phoenix.storage) return;
+  saveQueued = true;
+  void Promise.resolve(phoenix.sleep?.(3000))
+    .catch(() => {})
+    .then(() => {
+      saveQueued = false;
+      save();
+    });
+}
+
+/** Loads the last save when it is recent; returns how many people it brought back. */
+function restore(): number {
+  if (!phoenix.storage) return 0;
+  try {
+    const snapshot = phoenix.storage.get<Snapshot>(SNAPSHOT_KEY);
+    if (!snapshot || typeof snapshot.at !== "number") return 0;
+    if (Date.now() - snapshot.at > SNAPSHOT_MAX_AGE_MS) return 0;
+    for (const [key, person] of snapshot.people ?? []) if (!people.has(key)) people.set(key, person);
+    for (const [id, channel] of snapshot.channels ?? []) if (!channels.has(id)) channels.set(id, channel);
+    let count = 0;
+    for (const [user, call] of snapshot.calls ?? []) {
+      if (calls.has(user)) continue;
+      calls.set(user, call);
+      count++;
+    }
+    if (count) redrawTooltips();
+    return count;
+  } catch (err) {
+    phoenix.log.debug(`voice-channel-users: couldn't load the last save: ${err}`);
+    return 0;
+  }
+}
+
+const restored = restore();
+if (restored) phoenix.log.info(`voice-channel-users: brought back ${restored} people in voice from the last save`);
+
 // Your own ID, for the "Include yourself" setting: from login, or the cache if already logged in.
 listen("ready", (p) => {
   me = str(obj(p.user)?.id) ?? me;
@@ -448,6 +525,7 @@ void phoenix.stores
   .catch(() => {});
 
 phoenix.onUnload(() => {
+  save();
   for (const tooltip of tooltips) tooltip?.();
   tooltips.length = 0;
 });
