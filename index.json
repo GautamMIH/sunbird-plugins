@@ -1,12 +1,5 @@
 [
   {
-    "name": "quest-completer",
-    "description": "Lists your Discord Quests and accepts and completes them all with one click, from a panel above your account row, /quests, or settings",
-    "url": "dist/quest-completer.js",
-    "sha256": "1a9ede4c34203371e52b44e43780767622c7b7cd92fc16f41c00ea63a3b3a922",
-    "warning": "Spoofs quest progress through Discord's API as your account. This breaks Discord's Terms of Service and can get quests or the account flagged."
-  },
-  {
     "name": "voice-channel-users",
     "description": "Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)",
     "url": "dist/voice-channel-users.js",

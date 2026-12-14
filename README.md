@@ -5,7 +5,6 @@ Plugins for [Sunbird](https://github.com/sunbird-tools/sunbird), the plugin load
 | Plugin | What it does |
 |---|---|
 | [`voice-channel-users`](plugins/voice-channel-users) | Shows who is in voice like normal Discord: hover a server icon to see each busy voice channel and the people in it, as profile pictures, names or a count. |
-| [`quest-completer`](plugins/quest-completer) | Lists your Discord Quests and, with one **Start all**, accepts and completes every video and Activity quest, from a panel above your account row. You claim the rewards yourself. Off by default; it breaks Discord's Terms of Service. |
 
 ## Install
 
