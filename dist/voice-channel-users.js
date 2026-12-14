@@ -1,5 +1,5 @@
-// @description Shows who is in voice when you hover a server icon, and beside each voice channel in the channel list (Desktop)
-// @version 1.3.0
+// @description Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)
+// @version 1.4.0
 // @author GautamMIH
 // @permissions gateway
 (() => {
@@ -14,14 +14,14 @@
         { value: "count", label: "How many" }
       ],
       default: "avatars",
-      onChange: () => decoration?.update?.()
+      onChange: () => redrawTooltips()
     },
     maxShown: {
       type: "number",
       title: "Most people shown per channel",
       description: "The rest are summed up at the end.",
       default: 5,
-      onChange: () => decoration?.update?.()
+      onChange: () => redrawTooltips()
     },
     tooltipRows: {
       type: "number",
@@ -49,7 +49,7 @@
       type: "switch",
       title: "Include yourself",
       default: true,
-      onChange: () => decoration?.update?.()
+      onChange: () => redrawTooltips()
     }
   });
   var calls = /* @__PURE__ */ new Map();
@@ -61,8 +61,6 @@
   var obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
   var str = (v) => typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null;
   var list = (v) => Array.isArray(v) ? v : [];
-  var decoration = null;
-  var dirty = /* @__PURE__ */ new Set();
   var flushQueued = false;
   var tooltips = [];
   var dirtyGuilds = /* @__PURE__ */ new Set();
@@ -71,16 +69,12 @@
   }
   function redraw(channel, guild) {
     if (!channel) return;
-    dirty.add(channel);
     const g = guild ?? [...calls.values()].find((c) => c.channel === channel)?.guild;
     if (g) dirtyGuilds.add(g);
     if (flushQueued) return;
     flushQueued = true;
     void Promise.resolve().then(() => {
       flushQueued = false;
-      const ids = [...dirty];
-      dirty.clear();
-      for (const id of ids) decoration?.update?.(id);
       const guilds = [...dirtyGuilds];
       dirtyGuilds.clear();
       for (const g2 of guilds) for (const tooltip of tooltips) tooltip?.update?.(g2);
@@ -258,7 +252,6 @@
     redraw(calls.get(user)?.channel);
   }
   var GREY = 4286612622;
-  var MORE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg>`;
   var PERSON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z"/></svg>`;
   function nameOf(guild, user) {
     return guild && people.get(`${guild}:${user}`)?.name || people.get(user)?.name || "Someone";
@@ -276,49 +269,6 @@
     } catch {
     }
     return `https://cdn.discordapp.com/embed/avatars/${index}.png`;
-  }
-  function render(channel) {
-    const users = [];
-    let guild = null;
-    for (const [user, call] of calls) {
-      if (call.channel !== channel) continue;
-      if (!settings.includeSelf && user === me) continue;
-      users.push(user);
-      guild = call.guild;
-    }
-    if (users.length === 0) return null;
-    users.sort();
-    const max = Math.max(1, Math.round(settings.maxShown) || 5);
-    const shown = users.slice(0, max);
-    const extra = users.length - shown.length;
-    if (settings.style === "count") {
-      return { text: `${users.length}`, color: GREY, icons: [{ svg: PERSON, color: GREY }] };
-    }
-    if (settings.style === "names") {
-      const names = shown.map((u) => nameOf(guild, u)).join(", ");
-      return { text: extra > 0 ? `${names} +${extra}` : names, color: GREY };
-    }
-    const icons = shown.map((u) => ({
-      svg: PERSON,
-      color: GREY,
-      uri: avatarOf(guild, u),
-      radius: 64
-    }));
-    if (extra > 0) icons.push({ svg: MORE, color: GREY });
-    return {
-      // Shown where pictures can't be drawn.
-      text: shown.map((u) => nameOf(guild, u)).join(", ") + (extra > 0 ? ` +${extra}` : ""),
-      color: GREY,
-      icons
-    };
-  }
-  if (phoenix.ui.addChannelDecoration) {
-    decoration = phoenix.ui.addChannelDecoration({
-      side: "end",
-      render: ({ channelId }) => render(channelId)
-    });
-  } else {
-    phoenix.log.warn("voice-channel-users: this Sunbird has no channel decorations; update Sunbird");
   }
   var SPEAKER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>`;
   var VOICE_GREEN = 4280526170;
@@ -413,8 +363,6 @@
   }).catch(() => {
   });
   phoenix.onUnload(() => {
-    decoration?.();
-    decoration = null;
     for (const tooltip of tooltips) tooltip?.();
     tooltips.length = 0;
   });

@@ -1,13 +1,10 @@
-// Voice channel users: shows who is in voice, like normal Discord does:
-// - in a server's tooltip when you hover its icon: each busy voice channel, with its people
-// - at the right end of each voice channel's row in the channel list (Windows only)
-// as round profile pictures, names, or a count.
+// Voice channel users: when you hover a server's icon, its tooltip lists each busy voice
+// channel with the people in it, as round profile pictures, names, or a count, like normal
+// Discord does.
 //
-// Phoenix's channel list doesn't show who is in a voice channel you aren't in. Sunbird has no
-// hover tooltip for channel rows, so this draws at the row's end instead (Desktop Phoenix on
-// Windows only). Who is where comes from the voice events Phoenix receives, like the bundled
-// voice-indicator plugin; names and pictures come from those events and, failing that, from
-// Phoenix's local cache.
+// Who is where comes from the voice events Phoenix receives, like the bundled voice-indicator
+// plugin; names and pictures come from those events and, failing that, from Phoenix's local
+// cache.
 
 const settings = phoenix.settings.define({
   style: {
@@ -19,14 +16,14 @@ const settings = phoenix.settings.define({
       { value: "count", label: "How many" },
     ],
     default: "avatars",
-    onChange: () => decoration?.update?.(),
+    onChange: () => redrawTooltips(),
   },
   maxShown: {
     type: "number",
     title: "Most people shown per channel",
     description: "The rest are summed up at the end.",
     default: 5,
-    onChange: () => decoration?.update?.(),
+    onChange: () => redrawTooltips(),
   },
   tooltipRows: {
     type: "number",
@@ -54,7 +51,7 @@ const settings = phoenix.settings.define({
     type: "switch",
     title: "Include yourself",
     default: true,
-    onChange: () => decoration?.update?.(),
+    onChange: () => redrawTooltips(),
   },
 });
 
@@ -89,8 +86,6 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 // ---- Redrawing ---------------------------------------------------------------------------------
 
-let decoration: Phoenix.Remover | null = null;
-const dirty = new Set<string>();
 let flushQueued = false;
 
 const tooltips: (Phoenix.Remover | null)[] = [];
@@ -101,19 +96,15 @@ function redrawTooltips(): void {
   for (const tooltip of tooltips) tooltip?.update?.();
 }
 
-/** Asks for the channel's row, and its server's tooltip, to be drawn again, batched per tick. */
+/** Asks for the server tooltip showing `channel` to be drawn again, batched per tick. */
 function redraw(channel: string | null | undefined, guild?: string | null): void {
   if (!channel) return;
-  dirty.add(channel);
   const g = guild ?? [...calls.values()].find((c) => c.channel === channel)?.guild;
   if (g) dirtyGuilds.add(g);
   if (flushQueued) return;
   flushQueued = true;
   void Promise.resolve().then(() => {
     flushQueued = false;
-    const ids = [...dirty];
-    dirty.clear();
-    for (const id of ids) decoration?.update?.(id);
     const guilds = [...dirtyGuilds];
     dirtyGuilds.clear();
     for (const g of guilds) for (const tooltip of tooltips) tooltip?.update?.(g);
@@ -323,9 +314,7 @@ async function lookUp(guild: string | null, user: string): Promise<void> {
 // ---- Drawing ----------------------------------------------------------------------------------
 
 const GREY = 0xff80848e;
-/** Three dots, for "and more". */
-const MORE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg>`;
-/** A person silhouette, for the count. */
+/** A person silhouette, drawn where a profile picture can't be. */
 const PERSON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z"/></svg>`;
 
 function nameOf(guild: string | null, user: string): string {
@@ -346,54 +335,6 @@ function avatarOf(guild: string | null, user: string): string {
     index = Number((BigInt(user) >> 22n) % 6n);
   } catch {}
   return `https://cdn.discordapp.com/embed/avatars/${index}.png`;
-}
-
-function render(channel: string): Phoenix.Rendered {
-  const users: string[] = [];
-  let guild: string | null = null;
-  for (const [user, call] of calls) {
-    if (call.channel !== channel) continue;
-    if (!settings.includeSelf && user === me) continue;
-    users.push(user);
-    guild = call.guild;
-  }
-  if (users.length === 0) return null;
-  // A stable order, so pictures don't jump around as people talk.
-  users.sort();
-
-  const max = Math.max(1, Math.round(settings.maxShown) || 5);
-  const shown = users.slice(0, max);
-  const extra = users.length - shown.length;
-
-  if (settings.style === "count") {
-    return { text: `${users.length}`, color: GREY, icons: [{ svg: PERSON, color: GREY }] };
-  }
-  if (settings.style === "names") {
-    const names = shown.map((u) => nameOf(guild, u)).join(", ");
-    return { text: extra > 0 ? `${names} +${extra}` : names, color: GREY };
-  }
-  const icons: Phoenix.RenderedIcon[] = shown.map((u) => ({
-    svg: PERSON,
-    color: GREY,
-    uri: avatarOf(guild, u),
-    radius: 64,
-  }));
-  if (extra > 0) icons.push({ svg: MORE, color: GREY });
-  return {
-    // Shown where pictures can't be drawn.
-    text: shown.map((u) => nameOf(guild, u)).join(", ") + (extra > 0 ? ` +${extra}` : ""),
-    color: GREY,
-    icons,
-  };
-}
-
-if (phoenix.ui.addChannelDecoration) {
-  decoration = phoenix.ui.addChannelDecoration({
-    side: "end",
-    render: ({ channelId }) => render(channelId),
-  });
-} else {
-  phoenix.log.warn("voice-channel-users: this Sunbird has no channel decorations; update Sunbird");
 }
 
 /** A speaker, before each voice channel's name in server tooltips. */
@@ -507,8 +448,6 @@ void phoenix.stores
   .catch(() => {});
 
 phoenix.onUnload(() => {
-  decoration?.();
-  decoration = null;
   for (const tooltip of tooltips) tooltip?.();
   tooltips.length = 0;
 });
