@@ -14,6 +14,11 @@
 // - STREAM_ON_DESKTOP needs a real Go Live stream to be spoofed, which a
 //   sandboxed plugin can't do, so those quests are skipped.
 //
+// It lists every quest Discord offers you, accepts the ones it can finish
+// (POST /quests/{id}/enroll, as Discord's own Accept button does) and works
+// through them, all from one "Start all" press. Rewards are left for you to
+// claim on Discord's Quests page, since claiming can ask for a captcha.
+//
 // Controls: a panel above the account row (Desktop), the /quests command, and
 // buttons in the plugin's settings.
 
@@ -32,12 +37,14 @@ interface Quest {
     expires_at: string;
     application?: { id: string; name?: string };
     messages: { quest_name: string };
+    rewards_config?: { rewards?: { messages?: { name?: string } }[] };
     task_config?: { tasks: Record<string, TaskData | undefined> };
     task_config_v2?: { tasks: Record<string, TaskData | undefined> };
   };
   user_status?: {
     enrolled_at?: string | null;
     completed_at?: string | null;
+    claimed_at?: string | null;
     progress?: Record<string, { value: number } | undefined>;
   } | null;
 }
@@ -46,7 +53,7 @@ const settings = phoenix.settings.define({
   showPanel: {
     type: "switch",
     title: "Show quest panel",
-    description: "A panel above your account row with Complete and Stop buttons and a progress bar (Desktop).",
+    description: "A panel above your account row with Start all, Quests and Stop buttons and a progress bar (Desktop).",
     default: true,
     onChange() {
       drawPanel();
@@ -64,11 +71,19 @@ const settings = phoenix.settings.define({
     description: "Sends heartbeats for play quests without a running game. May not be accepted from Phoenix.",
     default: false,
   },
+  showList: {
+    type: "button",
+    title: "Show quests",
+    onPress() {
+      void showQuests();
+    },
+  },
   start: {
     type: "button",
-    title: "Complete quests now",
+    title: "Start all",
+    description: "Accepts every quest this plugin can finish, then completes them one by one.",
     onPress() {
-      void run();
+      void startAll();
     },
   },
   stop: {
@@ -85,8 +100,8 @@ let stopRequested = false;
 
 // ---- Panel -----------------------------------------------------------------
 
-/** Enrolled, unfinished quests this plugin can work on; null until first checked. */
-let pendingCount: number | null = null;
+/** Quests by where they stand, for the panel; null until first checked. */
+let counts: { available: number; active: number; claimable: number } | null = null;
 /** The quest being worked on, for the panel. */
 let current: { name: string; index: number; total: number; done: number; needed: number } | null = null;
 /** The last result line, shown while idle. */
@@ -119,13 +134,21 @@ function panelContent(): Phoenix.UserPanel | null {
     return { title: "Quests", subtitle: "Loading your quests…", buttons: [{ label: "Stop", onPress: stop }] };
   }
 
-  const count =
-    pendingCount === null ? "Not checked yet" : pendingCount === 0 ? "No quests to complete" : `${pendingCount} to complete`;
+  const parts: string[] = [];
+  if (counts === null) parts.push("Not checked yet");
+  else {
+    if (counts.available) parts.push(`${counts.available} to accept`);
+    if (counts.active) parts.push(`${counts.active} in progress`);
+    if (counts.claimable) parts.push(`${counts.claimable} to claim`);
+    if (parts.length === 0) parts.push("No quests right now");
+  }
+  if (lastStatus) parts.push(lastStatus);
   return {
     title: "Quests",
-    subtitle: lastStatus ? `${count} · ${lastStatus}` : count,
+    subtitle: parts.join(" · "),
     buttons: [
-      { label: "Complete", onPress: () => void run() },
+      { label: "Start all", onPress: () => void startAll() },
+      { label: "Quests", onPress: () => void showQuests() },
       { label: "Refresh", onPress: () => void refreshCount() },
     ],
   };
@@ -185,31 +208,143 @@ function taskNameOf(quest: Quest): TaskName | undefined {
   return SUPPORTED_TASKS.find((name) => tasks[name] != null);
 }
 
-async function fetchQuests(): Promise<Quest[]> {
+type Status = "available" | "active" | "claimable" | "claimed";
+
+function statusOf(q: Quest): Status {
+  const s = q.user_status;
+  if (!s?.enrolled_at) return "available";
+  if (!s.completed_at) return "active";
+  return s.claimed_at ? "claimed" : "claimable";
+}
+
+/** Whether this plugin can finish a quest of this kind from Phoenix. */
+function workable(task: TaskName): boolean {
+  if (task === "STREAM_ON_DESKTOP") return false;
+  if (task === "PLAY_ON_DESKTOP") return settings.tryDesktopPlay;
+  return true;
+}
+
+/** Every quest Discord offers you that hasn't expired and has a task this plugin knows. */
+async function fetchAll(): Promise<Quest[]> {
   const res = await phoenix.discord.get("/quests/@me");
   if (!res.ok) throw new Error(`GET /quests/@me returned ${res.status}`);
   const body = res.json<{ quests?: Quest[] } | Quest[]>();
   const all = Array.isArray(body) ? body : body.quests ?? [];
   const now = Date.now();
-  return all.filter(
-    (q) =>
-      q.user_status?.enrolled_at &&
-      !q.user_status?.completed_at &&
-      new Date(q.config.expires_at).getTime() > now &&
-      taskNameOf(q) != null
-  );
+  return all.filter((q) => new Date(q.config.expires_at).getTime() > now && taskNameOf(q) != null);
+}
+
+function countOf(quests: Quest[]): NonNullable<typeof counts> {
+  const c = { available: 0, active: 0, claimable: 0 };
+  for (const q of quests) {
+    const status = statusOf(q);
+    if (status === "available" && workable(taskNameOf(q)!)) c.available++;
+    else if (status === "active") c.active++;
+    else if (status === "claimable") c.claimable++;
+  }
+  return c;
 }
 
 async function refreshCount(): Promise<void> {
   if (running) return;
   try {
-    pendingCount = (await fetchQuests()).length;
+    counts = countOf(await fetchAll());
     lastStatus = null;
   } catch (err) {
     lastStatus = "couldn't load quests";
     phoenix.log.warn(`quest-completer: ${err}`);
   }
   drawPanel();
+}
+
+const TASK_LABELS: Record<TaskName, string> = {
+  WATCH_VIDEO: "Watch a video",
+  WATCH_VIDEO_ON_MOBILE: "Watch a video",
+  PLAY_ACTIVITY: "Play an Activity",
+  PLAY_ON_DESKTOP: "Play a game",
+  STREAM_ON_DESKTOP: "Stream a game",
+};
+
+function describe(q: Quest): string {
+  const task = taskNameOf(q)!;
+  const data = tasksOf(q)[task]!;
+  const done = q.user_status?.progress?.[task]?.value ?? 0;
+  const minutes = Math.ceil(data.target / 60);
+  const progress = statusOf(q) === "active" ? `, ${Math.floor((Math.min(done, data.target) / data.target) * 100)}% done` : "";
+  const reward = q.config.rewards_config?.rewards?.[0]?.messages?.name;
+  return `• ${q.config.messages.quest_name}\n   ${TASK_LABELS[task]}, ${minutes} min${progress}${reward ? ` · ${reward}` : ""}`;
+}
+
+/** Lists every quest by where it stands, with a button to start them all. */
+async function showQuests(): Promise<void> {
+  let quests: Quest[];
+  try {
+    quests = await fetchAll();
+  } catch (err) {
+    say(`Couldn't load quests: ${err}`);
+    return;
+  }
+  counts = countOf(quests);
+  drawPanel();
+
+  const group = (title: string, list: Quest[], note?: string) =>
+    list.length ? [`${title} (${list.length})${note ? ` — ${note}` : ""}`, ...list.map(describe), ""] : [];
+  const by = (status: Status, canDo?: boolean) =>
+    quests.filter((q) => statusOf(q) === status && (canDo === undefined || workable(taskNameOf(q)!) === canDo));
+
+  const toAccept = by("available", true);
+  const lines = [
+    ...group("Ready to start", toAccept),
+    ...group("In progress", by("active")),
+    ...group("Finished", by("claimable"), "claim the reward on Discord's Quests page"),
+    ...group("Can't be done from Phoenix", by("available", false), "stream quests, and play quests unless the experimental setting is on"),
+  ];
+  const startable = toAccept.length + by("active").length;
+  const options = startable && !running ? [`Start all (${startable})`, "Close"] : ["Close"];
+  const picked = await phoenix.ui.showSheet({
+    title: "Quests",
+    text: lines.length ? lines.join("\n").trimEnd() : "No quests right now.",
+    options,
+  });
+  if (options.length === 2 && picked === 0) void startAll();
+}
+
+/** Accepts every quest this plugin can finish, then works through everything in progress. */
+async function startAll(): Promise<void> {
+  if (running) {
+    say("Already running.");
+    return;
+  }
+  let quests: Quest[];
+  try {
+    quests = await fetchAll();
+  } catch (err) {
+    say(`Couldn't load quests: ${err}`);
+    return;
+  }
+  const toAccept = quests.filter((q) => statusOf(q) === "available" && workable(taskNameOf(q)!));
+  let accepted = 0;
+  for (const q of toAccept) {
+    const res = await phoenix.discord.post(`/quests/${q.id}/enroll`, {
+      location: 11,
+      is_targeted: false,
+      metadata_raw: null,
+    });
+    if (res.ok) {
+      accepted++;
+    } else {
+      phoenix.log.warn(`quest-completer: accepting ${q.config.messages.quest_name} returned ${res.status}: ${res.text()}`);
+    }
+    // Paced like a person pressing Accept, not a burst of requests.
+    await phoenix.sleep(1500);
+  }
+  if (toAccept.length) say(`Accepted ${accepted} of ${toAccept.length} quests.`);
+  await run();
+}
+
+/** Accepted, unfinished quests, the ones `run` works through. */
+async function fetchQuests(): Promise<Quest[]> {
+  return (await fetchAll()).filter((q) => statusOf(q) === "active");
 }
 
 // ---- Task runners ----------------------------------------------------------
@@ -330,9 +465,8 @@ async function run(): Promise<void> {
   let done = 0;
   try {
     const quests = await fetchQuests();
-    pendingCount = quests.length;
     if (quests.length === 0) {
-      say("You don't have any uncompleted quests!");
+      say("No quests in progress. Press Start all to accept new ones.");
       return;
     }
     // One at a time, like the original's doJob chain.
@@ -370,22 +504,27 @@ async function run(): Promise<void> {
 
 phoenix.commands.register({
   name: "quests",
-  description: "Complete your enrolled quests (/quests stop to stop)",
+  description: "Start all quests (/quests list to see them, /quests stop to stop)",
   execute(args, ctx) {
-    if (args.trim() === "stop") {
+    const arg = args.trim();
+    if (arg === "stop") {
       stop();
       ctx.reply("Stopping after the current request.");
       return;
     }
-    ctx.reply("Working through your enrolled quests. Progress shows in the quest panel and as toasts.");
-    void run();
+    if (arg === "list") {
+      void showQuests();
+      return;
+    }
+    ctx.reply("Accepting and completing your quests. Progress shows in the quest panel and as toasts.");
+    void startAll();
   },
 });
 
 // Draw the panel now, then count quests once the app has made requests of its own.
 drawPanel();
 void (async () => {
-  for (let attempt = 0; attempt < 5 && pendingCount === null && !running; attempt++) {
+  for (let attempt = 0; attempt < 5 && counts === null && !running; attempt++) {
     await phoenix.sleep(5000 + attempt * 5000);
     await refreshCount();
   }

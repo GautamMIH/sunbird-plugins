@@ -5,8 +5,7 @@ Plugins for [Sunbird](https://github.com/sunbird-tools/sunbird), the plugin load
 | Plugin | What it does |
 |---|---|
 | [`voice-channel-users`](plugins/voice-channel-users) | Shows who is in voice like normal Discord: each busy voice channel with its people when you hover a server icon, and profile pictures at the end of each voice channel's row (row pictures on Windows only). Profile pictures, names or a count. |
-| [`paste-as-text`](plugins/paste-as-text) | Sends long text as normal messages instead of a `message.txt` file, split to fit Discord's 2,000-character limit (4,000 with Nitro). Desktop only. |
-| [`quest-completer`](plugins/quest-completer) | Completes enrolled video and activity Quests from a panel above your account row. Off by default; it breaks Discord's Terms of Service. |
+| [`quest-completer`](plugins/quest-completer) | Lists your Discord Quests and, with one **Start all**, accepts and completes every video and Activity quest, from a panel above your account row. You claim the rewards yourself. Off by default; it breaks Discord's Terms of Service. |
 
 ## Install
 
