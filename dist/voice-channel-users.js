@@ -1,5 +1,5 @@
 // @description Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)
-// @version 1.6.0
+// @version 1.6.1
 // @author GautamMIH
 // @permissions gateway
 (() => {
@@ -351,7 +351,8 @@
       const row = index;
       tooltips.push(
         phoenix.ui.addServerTooltip({
-          priority: 100 - row,
+          // Sunbird draws lower priorities first, so rows keep this order.
+          priority: row,
           render: ({ guildId }) => renderTooltipRow(guildId, row)
         })
       );

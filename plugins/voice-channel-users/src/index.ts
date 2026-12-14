@@ -444,7 +444,8 @@ if (phoenix.ui.addServerTooltip) {
     const row = index;
     tooltips.push(
       phoenix.ui.addServerTooltip({
-        priority: 100 - row,
+        // Sunbird draws lower priorities first, so rows keep this order.
+        priority: row,
         render: ({ guildId }) => renderTooltipRow(guildId, row),
       })
     );
