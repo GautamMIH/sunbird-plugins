@@ -1,5 +1,5 @@
 // @description Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)
-// @version 1.5.0
+// @version 1.5.1
 // @author GautamMIH
 // @permissions gateway
 (() => {
@@ -58,6 +58,7 @@
   var me = null;
   var channels = /* @__PURE__ */ new Map();
   var lookedChannels = /* @__PURE__ */ new Set();
+  var lastLookupError = null;
   var obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
   var str = (v) => typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null;
   var list = (v) => Array.isArray(v) ? v : [];
@@ -219,6 +220,7 @@
       if (row?.name) channels.set(channel, { name: row.name, position: Number(row.position) || 0 });
     } catch (err) {
       lookedChannels.delete(channel);
+      lastLookupError = String(err);
       phoenix.log.debug(`voice-channel-users: cache lookup for channel ${channel}: ${err}`);
       return;
     }
@@ -247,6 +249,7 @@
       }
     } catch (err) {
       looked.delete(`${guild}:${user}`);
+      lastLookupError = String(err);
       phoenix.log.debug(`voice-channel-users: cache lookup for ${user}: ${err}`);
       return;
     }
@@ -256,6 +259,9 @@
   var PERSON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z"/></svg>`;
   function nameOf(guild, user) {
     return guild && people.get(`${guild}:${user}`)?.name || people.get(user)?.name || "Someone";
+  }
+  function pictureUnknown(guild, user) {
+    return people.get(user)?.avatar === void 0 && !(guild && people.get(`${guild}:${user}`)?.guildAvatar);
   }
   function avatarOf(guild, user) {
     const guildAvatar = guild ? people.get(`${guild}:${user}`)?.guildAvatar : null;
@@ -306,6 +312,7 @@
       const names = shown.map((u) => nameOf(guild, u)).join(", ");
       pieces.push({ text: extra > 0 ? `${names} +${extra}` : names, color: GREY });
     } else {
+      for (const u of shown) if (pictureUnknown(guild, u)) void lookUp(guild, u);
       pieces.push({
         text: "",
         icons: shown.map((u) => ({ svg: PERSON, color: GREY, uri: avatarOf(guild, u), radius: 64 }))
@@ -347,12 +354,14 @@
       lines.push(`Server ${guild}`);
       for (const [channel, users] of chans) {
         const name = channels.get(channel)?.name ?? `channel ${channel}`;
-        lines.push(`  ${name} (${users.length}): ${users.map((u) => nameOf(guildOrNull(guild), u)).join(", ")}`);
+        const named = users.map((u) => nameOf(guildOrNull(guild), u) + (pictureUnknown(guildOrNull(guild), u) ? " (no picture yet)" : ""));
+        lines.push(`  ${name} (${users.length}): ${named.join(", ")}`);
       }
     }
     lines.push("", "Events received:");
     for (const [event, n] of [...seen].sort()) lines.push(`  ${event}: ${n}`);
     if (missing.length) lines.push(`  not in this build: ${missing.join(", ")}`);
+    if (lastLookupError) lines.push("", `Last cache lookup error: ${lastLookupError}`);
     const text = lines.join("\n");
     phoenix.log.info(`voice-channel-users: ${text}`);
     const picked = await phoenix.ui.showSheet({ title: "Voice channel users", text, monospace: true, options: ["Copy", "Close"] });

@@ -80,6 +80,8 @@ let me: string | null = null;
 const channels = new Map<string, { name: string; position: number }>();
 /** Channels whose name was looked up in the cache already. */
 const lookedChannels = new Set<string>();
+/** The last error from a cache lookup, for the "What the plugin knows" view. */
+let lastLookupError: string | null = null;
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : null);
@@ -275,6 +277,7 @@ async function lookUpChannel(guild: string, channel: string): Promise<void> {
     if (row?.name) channels.set(channel, { name: row.name, position: Number(row.position) || 0 });
   } catch (err) {
     lookedChannels.delete(channel);
+    lastLookupError = String(err);
     phoenix.log.debug(`voice-channel-users: cache lookup for channel ${channel}: ${err}`);
     return;
   }
@@ -308,6 +311,7 @@ async function lookUp(guild: string | null, user: string): Promise<void> {
   } catch (err) {
     // Right after login the cache may not be there yet; try again next time they move.
     looked.delete(`${guild}:${user}`);
+    lastLookupError = String(err);
     phoenix.log.debug(`voice-channel-users: cache lookup for ${user}: ${err}`);
     return;
   }
@@ -322,6 +326,11 @@ const PERSON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><cir
 
 function nameOf(guild: string | null, user: string): string {
   return (guild && people.get(`${guild}:${user}`)?.name) || people.get(user)?.name || "Someone";
+}
+
+/** Whether neither an event nor the cache has said what someone's picture is yet. */
+function pictureUnknown(guild: string | null, user: string): boolean {
+  return people.get(user)?.avatar === undefined && !(guild && people.get(`${guild}:${user}`)?.guildAvatar);
 }
 
 /** The profile picture Discord would show in that server. */
@@ -384,6 +393,9 @@ function renderTooltipRow(guild: string, index: number): Phoenix.Rendered[] | nu
     const names = shown.map((u) => nameOf(guild, u)).join(", ");
     pieces.push({ text: extra > 0 ? `${names} +${extra}` : names, color: GREY });
   } else {
+    // Anyone whose picture isn't known yet is looked up again, for when the cache wasn't ready
+    // the first time or the person came back from a save without one.
+    for (const u of shown) if (pictureUnknown(guild, u)) void lookUp(guild, u);
     pieces.push({
       text: "",
       icons: shown.map((u) => ({ svg: PERSON, color: GREY, uri: avatarOf(guild, u), radius: 64 })),
@@ -428,12 +440,14 @@ async function showKnown(): Promise<void> {
     lines.push(`Server ${guild}`);
     for (const [channel, users] of chans) {
       const name = channels.get(channel)?.name ?? `channel ${channel}`;
-      lines.push(`  ${name} (${users.length}): ${users.map((u) => nameOf(guildOrNull(guild), u)).join(", ")}`);
+      const named = users.map((u) => nameOf(guildOrNull(guild), u) + (pictureUnknown(guildOrNull(guild), u) ? " (no picture yet)" : ""));
+      lines.push(`  ${name} (${users.length}): ${named.join(", ")}`);
     }
   }
   lines.push("", "Events received:");
   for (const [event, n] of [...seen].sort()) lines.push(`  ${event}: ${n}`);
   if (missing.length) lines.push(`  not in this build: ${missing.join(", ")}`);
+  if (lastLookupError) lines.push("", `Last cache lookup error: ${lastLookupError}`);
   const text = lines.join("\n");
   phoenix.log.info(`voice-channel-users: ${text}`);
   const picked = await phoenix.ui.showSheet({ title: "Voice channel users", text, monospace: true, options: ["Copy", "Close"] });
