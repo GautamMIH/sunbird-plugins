@@ -60,7 +60,7 @@
     if (running && current) {
       return {
         title: current.name,
-        subtitle: `Quest ${current.index} of ${current.total}${stopRequested ? " \xB7 stopping…" : ""}`,
+        subtitle: `Quest ${current.index} of ${current.total}${stopRequested ? " · stopping…" : ""}`,
         progress: {
           value: current.needed > 0 ? Math.min(1, current.done / current.needed) : 0,
           start: clock(current.done),
@@ -75,7 +75,7 @@
     const count = pendingCount === null ? "Not checked yet" : pendingCount === 0 ? "No quests to complete" : `${pendingCount} to complete`;
     return {
       title: "Quests",
-      subtitle: lastStatus ? `${count} \xB7 ${lastStatus}` : count,
+      subtitle: lastStatus ? `${count} · ${lastStatus}` : count,
       buttons: [
         { label: "Complete", onPress: () => void run() },
         { label: "Refresh", onPress: () => void refreshCount() }

@@ -343,7 +343,7 @@
       });
       if (extra > 0) pieces.push({ text: `+${extra}`, color: GREY });
     }
-    if (hidden > 0) pieces.push({ text: `\xB7 ${hidden} more`, color: GREY });
+    if (hidden > 0) pieces.push({ text: `· ${hidden} more`, color: GREY });
     return pieces;
   }
   if (phoenix.ui.addServerTooltip) {

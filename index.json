@@ -3,19 +3,19 @@
     "name": "paste-as-text",
     "description": "Sends long text as normal messages instead of a message.txt file, split to fit Discord's limit (Desktop)",
     "url": "dist/paste-as-text.js",
-    "sha256": "9a5c283fd9269640a89525d264bff1dba9f613e9996fe79d12f7486c47b89150"
+    "sha256": "294320029e0b69d3260473211fa3cd6c9308ca215c3c87799dcbe509e7ef8ed7"
   },
   {
     "name": "quest-completer",
     "description": "Completes your enrolled Discord Quests (video and activity quests) from a panel above your account row, /quests, or settings",
     "url": "dist/quest-completer.js",
-    "sha256": "7b90c07cd2fd31bfba791c56c817ec8a72679ca22806379ba0486b4cdf5d681d",
+    "sha256": "b43a7600f21e7431e66e9a521c7abe897d2d9bb7fd9a2103189b9c49284e0966",
     "warning": "Spoofs quest progress through Discord's API as your account. This breaks Discord's Terms of Service and can get quests or the account flagged."
   },
   {
     "name": "voice-channel-users",
     "description": "Shows who is in voice when you hover a server icon, and beside each voice channel in the channel list (Desktop)",
     "url": "dist/voice-channel-users.js",
-    "sha256": "1a454d319816fa7c9f591a35a2eed06d8d2400d4597cb40c960908b48f309b62"
+    "sha256": "ef518c80b1151eb4f749d4c0229dfc7dfebb6ae23b7d51e7547aa682f65c5a1d"
   }
 ]

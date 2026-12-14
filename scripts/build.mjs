@@ -58,6 +58,8 @@ for (const name of readdirSync(pluginsDir).sort()) {
     bundle: true,
     format: "iife",
     target: "es2023",
+    // Characters like "…" stay as they are instead of becoming \u escapes.
+    charset: "utf8",
     banner: { js: banner(manifest) },
     outfile,
     logLevel: "warning",
