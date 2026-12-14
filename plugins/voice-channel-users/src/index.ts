@@ -30,7 +30,7 @@ const settings = phoenix.settings.define({
   tooltipRows: {
     type: "number",
     title: "Voice channels in server tooltips",
-    description: "How many active voice channels to list when you hover a server icon. 0 turns it off.",
+    description: "How many active voice channels to list when you hover a server icon, up to 5. 0 turns it off.",
     default: 3,
     onChange: () => redrawTooltips(),
   },
@@ -38,6 +38,13 @@ const settings = phoenix.settings.define({
     type: "switch",
     title: "Show channel names in server tooltips",
     description: "Turn off to show only the speaker icon and the people in each channel.",
+    default: true,
+    onChange: () => redrawTooltips(),
+  },
+  ownLine: {
+    type: "switch",
+    title: "People on their own line",
+    description: "Puts the pictures or names under the channel name, so more fit before the tooltip's edge.",
     default: true,
     onChange: () => redrawTooltips(),
   },
@@ -356,7 +363,7 @@ function avatarOf(guild: string | null, user: string): string {
 }
 
 /** A speaker, before each voice channel's name in server tooltips. */
-const SPEAKER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>`;
+const SPEAKER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.850-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>`;
 const VOICE_GREEN = 0xff23a55a;
 const LIGHT = 0xffdbdee1;
 
@@ -375,25 +382,43 @@ function activeChannels(guild: string): { channel: string; users: string[] }[] {
     .sort((a, b) => (channels.get(a.channel)?.position ?? 0) - (channels.get(b.channel)?.position ?? 0) || a.channel.localeCompare(b.channel));
 }
 
-function renderTooltipRow(guild: string, index: number): Phoenix.Rendered[] | null {
+/** Most busy voice channels a tooltip lists. */
+const MAX_CHANNELS = 5;
+
+/** Whether each channel takes two rows: its name, then the people under it. */
+function splitRows(): boolean {
+  return settings.ownLine && settings.showChannelName && settings.style !== "count";
+}
+
+/** Tooltip slot `slot` of a server: with split rows, even slots are channel names and odd
+ *  slots the people in them; otherwise each slot is a whole channel. */
+function renderTooltipRow(guild: string, slot: number): Phoenix.Rendered[] | null {
   drawnGuilds.add(guild);
-  const rows = Math.max(0, Math.round(settings.tooltipRows) || 0);
+  const split = splitRows();
+  const index = split ? Math.floor(slot / 2) : slot;
+  const part: "all" | "name" | "people" = split ? (slot % 2 === 0 ? "name" : "people") : "all";
+  const rows = Math.min(MAX_CHANNELS, Math.max(0, Math.round(settings.tooltipRows) || 0));
   if (index >= rows) return null;
   const active = activeChannels(guild);
   const entry = active[index];
   if (!entry) return null;
-  // The last row also says how many more channels are busy than there are rows for.
+  // The last channel also says how many more are busy than there are rows for.
   const hidden = index === rows - 1 ? active.length - rows : 0;
 
-  const showName = settings.showChannelName;
-  const name = channels.get(entry.channel)?.name;
-  if (showName && !name) void lookUpChannel(guild, entry.channel);
+  const pieces: Phoenix.Rendered[] = [];
+  if (part !== "people") {
+    pieces.push({ text: "", icons: [{ svg: SPEAKER, color: VOICE_GREEN }] });
+    if (settings.showChannelName) {
+      const name = channels.get(entry.channel)?.name;
+      if (!name) void lookUpChannel(guild, entry.channel);
+      pieces.push({ text: name ?? "Voice channel", color: LIGHT });
+    }
+    if (part === "name") return pieces;
+  }
+
   const max = Math.max(1, Math.round(settings.maxShown) || 5);
   const shown = entry.users.slice(0, max);
   const extra = entry.users.length - shown.length;
-
-  const pieces: Phoenix.Rendered[] = [{ text: "", icons: [{ svg: SPEAKER, color: VOICE_GREEN }] }];
-  if (showName) pieces.push({ text: name ?? "Voice channel", color: LIGHT });
   if (settings.style === "count") {
     pieces.push({ text: `${entry.users.length}`, color: GREY });
   } else if (settings.style === "names") {
@@ -414,8 +439,8 @@ function renderTooltipRow(guild: string, index: number): Phoenix.Rendered[] | nu
 }
 
 if (phoenix.ui.addServerTooltip) {
-  // One row per busy voice channel, up to the most the setting can ask for.
-  for (let index = 0; index < 5; index++) {
+  // Two rows per busy voice channel (name, then people), up to the most the setting can ask for.
+  for (let index = 0; index < MAX_CHANNELS * 2; index++) {
     const row = index;
     tooltips.push(
       phoenix.ui.addServerTooltip({

@@ -1,5 +1,5 @@
 // @description Shows who is in each voice channel when you hover a server icon, like normal Discord (Desktop)
-// @version 1.5.2
+// @version 1.6.0
 // @author GautamMIH
 // @permissions gateway
 (() => {
@@ -26,7 +26,7 @@
     tooltipRows: {
       type: "number",
       title: "Voice channels in server tooltips",
-      description: "How many active voice channels to list when you hover a server icon. 0 turns it off.",
+      description: "How many active voice channels to list when you hover a server icon, up to 5. 0 turns it off.",
       default: 3,
       onChange: () => redrawTooltips()
     },
@@ -34,6 +34,13 @@
       type: "switch",
       title: "Show channel names in server tooltips",
       description: "Turn off to show only the speaker icon and the people in each channel.",
+      default: true,
+      onChange: () => redrawTooltips()
+    },
+    ownLine: {
+      type: "switch",
+      title: "People on their own line",
+      description: "Puts the pictures or names under the channel name, so more fit before the tooltip's edge.",
       default: true,
       onChange: () => redrawTooltips()
     },
@@ -295,22 +302,34 @@
     }
     return [...byChannel].map(([channel, users]) => ({ channel, users: users.sort() })).sort((a, b) => (channels.get(a.channel)?.position ?? 0) - (channels.get(b.channel)?.position ?? 0) || a.channel.localeCompare(b.channel));
   }
-  function renderTooltipRow(guild, index) {
+  var MAX_CHANNELS = 5;
+  function splitRows() {
+    return settings.ownLine && settings.showChannelName && settings.style !== "count";
+  }
+  function renderTooltipRow(guild, slot) {
     drawnGuilds.add(guild);
-    const rows = Math.max(0, Math.round(settings.tooltipRows) || 0);
+    const split = splitRows();
+    const index = split ? Math.floor(slot / 2) : slot;
+    const part = split ? slot % 2 === 0 ? "name" : "people" : "all";
+    const rows = Math.min(MAX_CHANNELS, Math.max(0, Math.round(settings.tooltipRows) || 0));
     if (index >= rows) return null;
     const active = activeChannels(guild);
     const entry = active[index];
     if (!entry) return null;
     const hidden = index === rows - 1 ? active.length - rows : 0;
-    const showName = settings.showChannelName;
-    const name = channels.get(entry.channel)?.name;
-    if (showName && !name) void lookUpChannel(guild, entry.channel);
+    const pieces = [];
+    if (part !== "people") {
+      pieces.push({ text: "", icons: [{ svg: SPEAKER, color: VOICE_GREEN }] });
+      if (settings.showChannelName) {
+        const name = channels.get(entry.channel)?.name;
+        if (!name) void lookUpChannel(guild, entry.channel);
+        pieces.push({ text: name ?? "Voice channel", color: LIGHT });
+      }
+      if (part === "name") return pieces;
+    }
     const max = Math.max(1, Math.round(settings.maxShown) || 5);
     const shown = entry.users.slice(0, max);
     const extra = entry.users.length - shown.length;
-    const pieces = [{ text: "", icons: [{ svg: SPEAKER, color: VOICE_GREEN }] }];
-    if (showName) pieces.push({ text: name ?? "Voice channel", color: LIGHT });
     if (settings.style === "count") {
       pieces.push({ text: `${entry.users.length}`, color: GREY });
     } else if (settings.style === "names") {
@@ -328,7 +347,7 @@
     return pieces;
   }
   if (phoenix.ui.addServerTooltip) {
-    for (let index = 0; index < 5; index++) {
+    for (let index = 0; index < MAX_CHANNELS * 2; index++) {
       const row = index;
       tooltips.push(
         phoenix.ui.addServerTooltip({
