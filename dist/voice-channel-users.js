@@ -1,5 +1,5 @@
 // @description Shows who is in voice when you hover a server icon, and beside each voice channel in the channel list (Desktop)
-// @version 1.2.0
+// @version 1.3.0
 // @author GautamMIH
 // @permissions gateway
 (() => {
@@ -36,6 +36,14 @@
       description: "Turn off to show only the speaker icon and the people in each channel.",
       default: true,
       onChange: () => redrawTooltips()
+    },
+    debug: {
+      type: "button",
+      title: "What the plugin knows",
+      description: "Lists who it thinks is in voice, per server and channel, and which events have arrived. Useful if someone is missing.",
+      onPress() {
+        void showKnown();
+      }
     },
     includeSelf: {
       type: "switch",
@@ -137,13 +145,17 @@
     for (const [user, call] of [...calls]) if (ended(call)) track(user, null);
   }
   var gateway = phoenix.gateway;
+  var seen = /* @__PURE__ */ new Map();
+  var missing = [];
   var listen = (event, run) => {
     const sig = gateway[event];
     if (!sig) {
+      missing.push(event);
       phoenix.log.warn(`voice-channel-users: ${event} is not in this build`);
       return;
     }
     phoenix.on(sig, (payload) => {
+      seen.set(event, (seen.get(event) ?? 0) + 1);
       try {
         const o = obj(payload);
         if (o) run(o);
@@ -159,10 +171,14 @@
     end((call) => call.guild != null);
     read(p, null);
   });
-  listen("passiveUpdateV2", (p) => {
+  function passive(p) {
     const guild = str(p.guild_id);
     if (!guild) return;
     for (const member of list(p.updated_members)) remember(guild, obj(member), null);
+    if (Array.isArray(p.voice_states)) {
+      end((call) => call.guild === guild);
+      read({ guild_id: guild, voice_states: p.voice_states, members: p.members }, guild);
+    }
     for (const state of list(p.updated_voice_states)) {
       const s = obj(state);
       const user = str(s?.user_id);
@@ -172,7 +188,9 @@
       const user = str(removed);
       if (user && calls.get(user)?.guild === guild) track(user, null);
     }
-  });
+  }
+  listen("passiveUpdateV2", passive);
+  listen("passiveUpdateV1", passive);
   listen("guildDelete", (p) => {
     if (p.unavailable === true) return;
     const guild = str(p.id);
@@ -359,8 +377,36 @@
   } else {
     phoenix.log.warn("voice-channel-users: this Sunbird has no server tooltips; update Sunbird");
   }
+  async function showKnown() {
+    const byGuild = /* @__PURE__ */ new Map();
+    for (const [user, call] of calls) {
+      const guild = call.guild ?? "DMs and group calls";
+      const chans = byGuild.get(guild) ?? /* @__PURE__ */ new Map();
+      const users = chans.get(call.channel) ?? [];
+      users.push(user);
+      chans.set(call.channel, users);
+      byGuild.set(guild, chans);
+    }
+    const lines = [`${calls.size} people in voice across ${byGuild.size} servers`, ""];
+    for (const [guild, chans] of byGuild) {
+      lines.push(`Server ${guild}`);
+      for (const [channel, users] of chans) {
+        const name = channels.get(channel)?.name ?? `channel ${channel}`;
+        lines.push(`  ${name} (${users.length}): ${users.map((u) => nameOf(guildOrNull(guild), u)).join(", ")}`);
+      }
+    }
+    lines.push("", "Events received:");
+    for (const [event, n] of [...seen].sort()) lines.push(`  ${event}: ${n}`);
+    if (missing.length) lines.push(`  not in this build: ${missing.join(", ")}`);
+    const text = lines.join("\n");
+    phoenix.log.info(`voice-channel-users: ${text}`);
+    const picked = await phoenix.ui.showSheet({ title: "Voice channel users", text, monospace: true, options: ["Copy", "Close"] });
+    if (picked === 0) phoenix.ui.copy(text);
+  }
+  var guildOrNull = (guild) => guild === "DMs and group calls" ? null : guild;
   listen("ready", (p) => {
     me = str(obj(p.user)?.id) ?? me;
+    if (Array.isArray(p.guilds)) read(p.guilds, null);
   });
   void phoenix.stores.sql("SELECT json_extract(CAST(v AS TEXT), '$.id') AS id FROM meta WHERE k = 'me' LIMIT 1").then((rows) => {
     me = me ?? str(rows[0]?.id);

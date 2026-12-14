@@ -42,6 +42,14 @@ const settings = phoenix.settings.define({
     default: true,
     onChange: () => redrawTooltips(),
   },
+  debug: {
+    type: "button",
+    title: "What the plugin knows",
+    description: "Lists who it thinks is in voice, per server and channel, and which events have arrived. Useful if someone is missing.",
+    onPress() {
+      void showKnown();
+    },
+  },
   includeSelf: {
     type: "switch",
     title: "Include yourself",
@@ -183,13 +191,18 @@ function end(ended: (call: Call) => boolean): void {
 }
 
 const gateway = phoenix.gateway as unknown as Record<string, Phoenix.Sig<unknown> | undefined>;
+/** How many of each event arrived, for the "What the plugin knows" view. */
+const seen = new Map<string, number>();
+const missing: string[] = [];
 const listen = (event: string, run: (payload: Json) => void): void => {
   const sig = gateway[event];
   if (!sig) {
+    missing.push(event);
     phoenix.log.warn(`voice-channel-users: ${event} is not in this build`);
     return;
   }
   phoenix.on(sig, (payload) => {
+    seen.set(event, (seen.get(event) ?? 0) + 1);
     try {
       const o = obj(payload);
       if (o) run(o);
@@ -207,11 +220,16 @@ listen("readySupplemental", (p) => {
   end((call) => call.guild != null);
   read(p, null);
 });
-listen("passiveUpdateV2", (p) => {
-  // Voice changes in servers that aren't open, as deltas.
+/** Voice changes in servers that aren't open: deltas, and sometimes the full list. */
+function passive(p: Json): void {
   const guild = str(p.guild_id);
   if (!guild) return;
   for (const member of list(p.updated_members)) remember(guild, obj(member), null);
+  // A full list replaces what was known about that server.
+  if (Array.isArray(p.voice_states)) {
+    end((call) => call.guild === guild);
+    read({ guild_id: guild, voice_states: p.voice_states, members: p.members }, guild);
+  }
   for (const state of list(p.updated_voice_states)) {
     const s = obj(state);
     const user = str(s?.user_id);
@@ -221,7 +239,9 @@ listen("passiveUpdateV2", (p) => {
     const user = str(removed);
     if (user && calls.get(user)?.guild === guild) track(user, null);
   }
-});
+}
+listen("passiveUpdateV2", passive);
+listen("passiveUpdateV1", passive);
 listen("guildDelete", (p) => {
   // An outage marks a server unavailable while it lasts; only leaving it ends its calls.
   if (p.unavailable === true) return;
@@ -445,9 +465,39 @@ if (phoenix.ui.addServerTooltip) {
   phoenix.log.warn("voice-channel-users: this Sunbird has no server tooltips; update Sunbird");
 }
 
+async function showKnown(): Promise<void> {
+  const byGuild = new Map<string, Map<string, string[]>>();
+  for (const [user, call] of calls) {
+    const guild = call.guild ?? "DMs and group calls";
+    const chans = byGuild.get(guild) ?? new Map<string, string[]>();
+    const users = chans.get(call.channel) ?? [];
+    users.push(user);
+    chans.set(call.channel, users);
+    byGuild.set(guild, chans);
+  }
+  const lines = [`${calls.size} people in voice across ${byGuild.size} servers`, ""];
+  for (const [guild, chans] of byGuild) {
+    lines.push(`Server ${guild}`);
+    for (const [channel, users] of chans) {
+      const name = channels.get(channel)?.name ?? `channel ${channel}`;
+      lines.push(`  ${name} (${users.length}): ${users.map((u) => nameOf(guildOrNull(guild), u)).join(", ")}`);
+    }
+  }
+  lines.push("", "Events received:");
+  for (const [event, n] of [...seen].sort()) lines.push(`  ${event}: ${n}`);
+  if (missing.length) lines.push(`  not in this build: ${missing.join(", ")}`);
+  const text = lines.join("\n");
+  phoenix.log.info(`voice-channel-users: ${text}`);
+  const picked = await phoenix.ui.showSheet({ title: "Voice channel users", text, monospace: true, options: ["Copy", "Close"] });
+  if (picked === 0) phoenix.ui.copy(text);
+}
+const guildOrNull = (guild: string) => (guild === "DMs and group calls" ? null : guild);
+
 // Your own ID, for the "Include yourself" setting: from login, or the cache if already logged in.
 listen("ready", (p) => {
   me = str(obj(p.user)?.id) ?? me;
+  // Servers that arrive with login can carry who is already in voice.
+  if (Array.isArray(p.guilds)) read(p.guilds, null);
 });
 void phoenix.stores
   .sql<{ id: string | null }>("SELECT json_extract(CAST(v AS TEXT), '$.id') AS id FROM meta WHERE k = 'me' LIMIT 1")
